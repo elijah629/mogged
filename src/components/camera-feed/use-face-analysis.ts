@@ -17,6 +17,8 @@ import type { Backend, InputMode } from "./types";
 import { useCameraDevices } from "./use-camera-devices";
 import { useLandmarker } from "./use-landmarker";
 
+const CAMERA_FRAME_INTERVAL_MS = 1000 / 30;
+
 export function useFaceAnalysis() {
   const [mode, setMode] = useState<InputMode>("camera");
   const [backend, setBackend] = useState<Backend>("omoggle");
@@ -173,9 +175,15 @@ export function useFaceAnalysis() {
     if (cameraState !== "live" || mode !== "camera") return;
     let cancelled = false;
     let frameId = 0;
+    let lastDetectionTime = -CAMERA_FRAME_INTERVAL_MS;
 
-    const detectFrame = async () => {
+    const detectFrame = async (frameTime: number) => {
       if (cancelled) return;
+      if (frameTime - lastDetectionTime < CAMERA_FRAME_INTERVAL_MS) {
+        frameId = requestAnimationFrame(detectFrame);
+        return;
+      }
+      lastDetectionTime = frameTime;
       const video = videoRef.current;
       if (video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
         try {
