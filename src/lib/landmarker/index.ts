@@ -6,109 +6,29 @@ import {
   FaceLandmarker,
   type FaceLandmarkerResult,
 } from "@mediapipe/tasks-vision";
-
-export type { FaceLandmarkerResult } from "@mediapipe/tasks-vision";
-
-export type Delegate = "CPU" | "GPU";
-
-export interface LandmarkerOptions extends LandmarkerDetectionOptions {
-  delegate?: Delegate;
-  onLoadProgress?: (progress: ModelLoadProgress) => void;
-}
-
-export interface LandmarkerDetectionOptions {
-  numFaces?: number;
-  minFaceDetectionConfidence?: number;
-  minFacePresenceConfidence?: number;
-  minTrackingConfidence?: number;
-  outputFaceBlendshapes?: boolean;
-  outputFacialTransformationMatrixes?: boolean;
-}
-
-export interface ModelLoadProgress {
-  loaded: number;
-  total?: number;
-  ratio?: number;
-}
-
-export interface LandmarkingResult {
-  result: FaceLandmarkerResult;
-  inferenceTimeMs: number;
-}
+import type {
+  Delegate,
+  DetectionOptions,
+  LandmarkerOptions,
+  LandmarkingResult,
+  ModelLoadProgress,
+  PendingRequest,
+  WorkerRequest,
+  WorkerRequestWithoutId,
+  WorkerResponse,
+} from "./types";
 
 export interface FaceLandmarkDrawingOptions {
-  tessellation?: DrawingOptions | false;
-  rightEye?: DrawingOptions | false;
-  rightEyebrow?: DrawingOptions | false;
-  rightIris?: DrawingOptions | false;
-  leftEye?: DrawingOptions | false;
-  leftEyebrow?: DrawingOptions | false;
-  leftIris?: DrawingOptions | false;
-  faceOval?: DrawingOptions | false;
-  lips?: DrawingOptions | false;
+  tessellation: DrawingOptions | false;
+  rightEye: DrawingOptions | false;
+  rightEyebrow: DrawingOptions | false;
+  rightIris: DrawingOptions | false;
+  leftEye: DrawingOptions | false;
+  leftEyebrow: DrawingOptions | false;
+  leftIris: DrawingOptions | false;
+  faceOval: DrawingOptions | false;
+  lips: DrawingOptions | false;
 }
-
-type WorkerRequest =
-  | {
-      id: number;
-      type: "INITIALIZE";
-      delegate: Delegate;
-      options: Required<LandmarkerDetectionOptions>;
-    }
-  | {
-      id: number;
-      type: "SET_OPTIONS";
-      options: LandmarkerDetectionOptions;
-    }
-  | {
-      id: number;
-      type: "DETECT_IMAGE" | "DETECT_VIDEO";
-      frame: ImageBitmap;
-      timestampMs: number;
-    };
-
-type WorkerRequestWithoutId = WorkerRequest extends infer Request
-  ? Request extends { id: number }
-    ? Omit<Request, "id">
-    : never
-  : never;
-
-type WorkerResponse =
-  | { type: "LOAD_PROGRESS"; loaded: number; total?: number }
-  | { id: number; type: "INITIALIZED" | "OPTIONS_UPDATED" }
-  | {
-      id: number;
-      type: "RESULT";
-      result: FaceLandmarkerResult;
-      inferenceTimeMs: number;
-    }
-  | { id: number; type: "ERROR"; error: string };
-
-const DEFAULT_OPTIONS: Required<LandmarkerDetectionOptions> = {
-  numFaces: 1,
-  minFaceDetectionConfidence: 0.5,
-  minFacePresenceConfidence: 0.5,
-  minTrackingConfidence: 0.5,
-  outputFaceBlendshapes: false,
-  outputFacialTransformationMatrixes: false,
-};
-
-const DEFAULT_DRAWING_OPTIONS: Required<FaceLandmarkDrawingOptions> = {
-  tessellation: { color: "#C0C0C070", lineWidth: 1 },
-  rightEye: { color: "#FF3030" },
-  rightEyebrow: { color: "#FF3030" },
-  rightIris: { color: "#FF3030" },
-  leftEye: { color: "#30FF30" },
-  leftEyebrow: { color: "#30FF30" },
-  leftIris: { color: "#30FF30" },
-  faceOval: { color: "#E0E0E0" },
-  lips: { color: "#E0E0E0" },
-};
-
-type PendingRequest = {
-  resolve: (response: WorkerResponse) => void;
-  reject: (error: Error) => void;
-};
 
 /**
  * Worker-backed face landmarking API.
@@ -129,12 +49,17 @@ export class Landmarker {
   private requestId = 0;
   private closed = false;
   private lastVideoTimestampMs = -1;
-  private options: Required<LandmarkerDetectionOptions>;
+  private options: DetectionOptions;
 
-  constructor(options: LandmarkerOptions = {}) {
-    this.options = normalizeOptions(options);
-    this.delegate = options.delegate ?? "GPU";
-    this.onLoadProgress = options.onLoadProgress;
+  constructor({
+    delegate = "GPU",
+    onLoadProgress,
+    ...options
+  }: LandmarkerOptions) {
+    validateOptions(options);
+    this.options = options;
+    this.delegate = delegate;
+    this.onLoadProgress = onLoadProgress;
   }
 
   initialize(): Promise<void> {
@@ -149,7 +74,7 @@ export class Landmarker {
     return this.initialization;
   }
 
-  async setOptions(options: LandmarkerDetectionOptions): Promise<void> {
+  async setOptions(options: DetectionOptions): Promise<void> {
     validateOptions(options);
     await this.initialize();
     await this.request({ type: "SET_OPTIONS", options });
@@ -293,10 +218,9 @@ function createFaceLandmarkerWorker(): Worker {
 export function drawFaceLandmarks(
   context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
   result: FaceLandmarkerResult,
-  options: FaceLandmarkDrawingOptions = {},
+  styles: FaceLandmarkDrawingOptions,
 ): void {
   const drawing = new DrawingUtils(context);
-  const styles = { ...DEFAULT_DRAWING_OPTIONS, ...options };
 
   for (const landmarks of result.faceLandmarks) {
     draw(
@@ -360,29 +284,7 @@ function draw(
   if (style !== false) drawing.drawConnectors(landmarks, connections, style);
 }
 
-function normalizeOptions(
-  options: LandmarkerDetectionOptions,
-): Required<LandmarkerDetectionOptions> {
-  validateOptions(options);
-  return {
-    numFaces: options.numFaces ?? DEFAULT_OPTIONS.numFaces,
-    minFaceDetectionConfidence:
-      options.minFaceDetectionConfidence ??
-      DEFAULT_OPTIONS.minFaceDetectionConfidence,
-    minFacePresenceConfidence:
-      options.minFacePresenceConfidence ??
-      DEFAULT_OPTIONS.minFacePresenceConfidence,
-    minTrackingConfidence:
-      options.minTrackingConfidence ?? DEFAULT_OPTIONS.minTrackingConfidence,
-    outputFaceBlendshapes:
-      options.outputFaceBlendshapes ?? DEFAULT_OPTIONS.outputFaceBlendshapes,
-    outputFacialTransformationMatrixes:
-      options.outputFacialTransformationMatrixes ??
-      DEFAULT_OPTIONS.outputFacialTransformationMatrixes,
-  };
-}
-
-function validateOptions(options: LandmarkerDetectionOptions): void {
+function validateOptions(options: DetectionOptions): void {
   if (
     options.numFaces !== undefined &&
     (!Number.isInteger(options.numFaces) || options.numFaces < 1)

@@ -10,6 +10,7 @@ import {
 } from "./constants";
 import {
   angle,
+  aspectRatio,
   bandScore,
   clamp,
   correct,
@@ -54,12 +55,7 @@ export type ScorePayload = {
 };
 
 export type Scorer = {
-  compute(
-    landmarks: NormalizedLandmark[] | undefined,
-    width: number,
-    height: number,
-    faceCount?: number,
-  ): ScorePayload | null;
+  compute(frame: PreparedFrame, validation: Validation): ScorePayload;
   reset(): void;
 };
 
@@ -75,6 +71,11 @@ export type ValidationConfig = {
   faceSize: readonly [min: number, max: number];
   motion: Range;
   confidence: readonly [perfect: number, usable: number];
+  minEdgeMargin?: number;
+};
+
+export type ValidationOptions = {
+  skipValidation?: boolean;
 };
 
 type Bounds = {
@@ -104,6 +105,45 @@ export interface FaceMetrics {
 export interface PreparedFrame {
   metrics: FaceMetrics;
   bounds: Bounds;
+}
+
+/** Owns frame-to-frame state shared by every site-specific scorer. */
+export function createScoringPipeline(
+  scorer: Scorer,
+  config: ValidationConfig,
+) {
+  let previous: NormalizedLandmark[] | null = null;
+  const { process } = createLandmarkProcessor();
+
+  return {
+    compute(
+      landmarks: NormalizedLandmark[] | undefined,
+      width: number,
+      height: number,
+      options: ValidationOptions = {},
+    ): ScorePayload | null {
+      if (!landmarks || landmarks.length < 468) {
+        reset();
+        return null;
+      }
+
+      const aspect = aspectRatio(width, height);
+      const frame = process(landmarks, aspect);
+      if (!frame) return null;
+
+      const validation: Validation = options.skipValidation
+        ? { confidence: 1, reasons: [], status: "perfect" }
+        : validateLandmarks(landmarks, previous, aspect, frame.bounds, config);
+      previous = landmarks;
+      return scorer.compute(frame, validation);
+    },
+    reset,
+  };
+
+  function reset() {
+    previous = null;
+    scorer.reset();
+  }
 }
 
 export function createLandmarkProcessor(): {
@@ -269,20 +309,13 @@ function motionDelta(
 export function validateLandmarks(
   landmarks: NormalizedLandmark[],
   previous: NormalizedLandmark[] | null,
-  width: number,
-  height: number,
+  aspect: number,
   bounds: Bounds,
   config: ValidationConfig,
-  options: { faceCount?: number; minEdgeMargin?: number } = {},
 ): Validation {
   const reasons: string[] = [];
   let confidence = 1;
 
-  // Basic framing penalties.
-  if ((options.faceCount ?? 1) > 1) {
-    confidence -= 0.35;
-    reasons.push("One face only");
-  }
   const centerOffset = Math.max(
     Math.abs(bounds.centerX - 0.5),
     Math.abs(bounds.centerY - 0.5),
@@ -291,15 +324,14 @@ export function validateLandmarks(
   confidence -= 0.18 * ramp(centerOffset, ...config.center);
 
   if (
-    options.minEdgeMargin !== undefined &&
+    config.minEdgeMargin !== undefined &&
     Math.min(bounds.minX, bounds.minY, 1 - bounds.maxX, 1 - bounds.maxY) <
-      options.minEdgeMargin
+      config.minEdgeMargin
   ) {
     confidence -= 0.18;
     reasons.push("Center face more");
   }
 
-  const aspect = width > 0 && height > 0 ? width / height : 1;
   const boxRatio = Math.max(bounds.width * aspect, bounds.height);
   if (boxRatio < config.faceSize[0] || boxRatio > config.faceSize[1]) {
     confidence -= 0.22;
@@ -368,14 +400,24 @@ export function validateLandmarks(
 
   confidence = clamp(confidence, 0, 1);
   const uniqueReasons = [...new Set(reasons)];
-  const [perfect, usable] = config.confidence;
-  const status: FaceStatus =
-    confidence >= perfect && !uniqueReasons.length
-      ? "perfect"
-      : confidence >= usable
-        ? "warning"
-        : "lost";
-  return { confidence, reasons: uniqueReasons, status };
+
+  return {
+    confidence,
+    reasons: uniqueReasons,
+    status: validationStatus(confidence, uniqueReasons, config.confidence),
+  };
+}
+
+function validationStatus(
+  confidence: number,
+  reasons: string[],
+  [perfect, usable]: readonly [perfect: number, usable: number],
+) {
+  return confidence >= perfect && !reasons.length
+    ? "perfect"
+    : confidence >= usable
+      ? "warning"
+      : "lost";
 }
 
 /** Converts raw ratios to the seven weighted 0..10 component scores. */

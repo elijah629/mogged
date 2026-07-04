@@ -1,4 +1,4 @@
-import { drawFaceLandmarks, type FaceLandmarkerResult } from "@/lib/landmarker";
+import { drawFaceLandmarks } from "@/lib/landmarker";
 import type { ScorePayload } from "@/lib/scoring/common";
 
 import type {
@@ -8,23 +8,43 @@ import type {
   ModelState,
   ScoreBadgeVariant,
 } from "./types";
+import { FaceLandmarkerResult } from "@mediapipe/tasks-vision";
 
 export function drawResult(
   canvas: HTMLCanvasElement,
   result: FaceLandmarkerResult,
-  width: number,
-  height: number,
+  sourceWidth: number,
+  sourceHeight: number,
+  fit: "contain" | "cover",
 ) {
-  canvas.width = width;
-  canvas.height = height;
+  resizeCanvasToDisplaySize(canvas);
   const context = canvas.getContext("2d");
   if (!context) return;
-  context.clearRect(0, 0, width, height);
+  context.clearRect(0, 0, canvas.width, canvas.height);
+
+  const scale =
+    fit === "contain"
+      ? Math.min(canvas.width / sourceWidth, canvas.height / sourceHeight)
+      : Math.max(canvas.width / sourceWidth, canvas.height / sourceHeight);
+  const renderedWidth = sourceWidth * scale;
+  const renderedHeight = sourceHeight * scale;
+  const offsetX = (canvas.width - renderedWidth) / 2;
+  const offsetY = (canvas.height - renderedHeight) / 2;
+  const displayedResult: FaceLandmarkerResult = {
+    ...result,
+    faceLandmarks: result.faceLandmarks.map((landmarks) =>
+      landmarks.map((landmark) => ({
+        ...landmark,
+        x: (offsetX + landmark.x * renderedWidth) / canvas.width,
+        y: (offsetY + landmark.y * renderedHeight) / canvas.height,
+      })),
+    ),
+  };
 
   const styles = getComputedStyle(document.documentElement);
   const primary = styles.getPropertyValue("--primary").trim();
   const muted = styles.getPropertyValue("--muted-foreground").trim();
-  drawFaceLandmarks(context, result, {
+  drawFaceLandmarks(context, displayedResult, {
     tessellation: { color: muted, lineWidth: 1 },
     rightEye: { color: primary },
     rightEyebrow: { color: primary },
@@ -35,6 +55,16 @@ export function drawResult(
     faceOval: { color: primary },
     lips: { color: primary },
   });
+}
+
+export function resizeCanvasToDisplaySize(canvas: HTMLCanvasElement) {
+  const bounds = canvas.getBoundingClientRect();
+  const width = Math.round(bounds.width);
+  const height = Math.round(bounds.height);
+  if (canvas.width === width && canvas.height === height) return false;
+  canvas.width = width;
+  canvas.height = height;
+  return true;
 }
 
 export function backendName(backend: Backend) {

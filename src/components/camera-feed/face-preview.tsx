@@ -29,13 +29,14 @@ export function FacePreview({
           fill
           unoptimized
           sizes="(min-width: 1024px) 700px, 100vw"
-          className="object-cover"
+          className="object-contain"
         />
       )}
       <canvas
         ref={canvasRef}
         className={cn(
           "pointer-events-none absolute inset-0 size-full object-cover",
+          mode === "image" && "object-contain",
           mode === "camera" && "-scale-x-100",
         )}
       />

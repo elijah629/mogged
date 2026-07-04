@@ -15,8 +15,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-
+import type { Delegate } from "@/lib/landmarker/types";
 import type { Backend } from "./types";
 import type { FaceAnalysisController } from "./use-face-analysis";
 
@@ -30,15 +31,19 @@ export function InputControls({
     cameraAvailable,
     cameraId,
     handleCameraChange,
+    handleDelegateChange,
     handleImage,
     handleModeChange,
     mode,
     selectableCameras,
+    selectedDelegate,
     setBackend,
+    setSkipValidation,
+    skipValidation,
   } = analysis;
 
   return (
-    <FieldGroup className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <FieldGroup className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <Field>
         <FieldLabel>Input mode</FieldLabel>
         <ToggleGroup
@@ -84,6 +89,39 @@ export function InputControls({
             </SelectGroup>
           </SelectContent>
         </Select>
+      </Field>
+
+      <Field>
+        <FieldLabel htmlFor="delegate">Processor</FieldLabel>
+        <Select
+          value={selectedDelegate}
+          onValueChange={(value: Delegate) => handleDelegateChange(value)}
+        >
+          <SelectTrigger id="delegate" className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="GPU">GPU</SelectItem>
+              <SelectItem value="CPU">CPU</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </Field>
+
+      <Field orientation="horizontal" className="sm:col-span-2 lg:col-span-4">
+        <div className="flex-1">
+          <FieldLabel htmlFor="skip-validation">Skip validation</FieldLabel>
+          <FieldDescription>
+            Score faces without pose, motion, framing, or quality checks.
+          </FieldDescription>
+        </div>
+        <Switch
+          id="skip-validation"
+          checked={skipValidation}
+          onCheckedChange={setSkipValidation}
+          aria-label="Skip validation"
+        />
       </Field>
 
       {mode === "camera" ? (

@@ -22,6 +22,8 @@ export const rotate = (point: Point, center: Point, radians: number): Point => {
     y: center.y + dx * sin + dy * cos,
   };
 };
+export const aspectRatio = (width: number, height: number) =>
+  height > 0 ? width / height : 1;
 export const imbalance = (center: number, left: number, right: number) =>
   Math.abs(Math.abs(left - center) - Math.abs(right - center));
 export const correct = (point: Point, aspect: number): Point => ({

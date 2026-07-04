@@ -36,6 +36,7 @@ export function FaceInputCard({
     mode,
     modelProgress,
     modelState,
+    selectedDelegate,
     startCamera,
   } = analysis;
 
@@ -78,8 +79,8 @@ export function FaceInputCard({
       </CardContent>
 
       <CardFooter className="justify-between gap-4 border-t">
-        {mode === "camera" ? (
-          cameraState === "live" ? (
+        {mode === "camera" &&
+          (cameraState === "live" ? (
             <Button variant="outline" onClick={handleStopCamera}>
               <SquareIcon data-icon="inline-start" />
               Stop camera
@@ -96,15 +97,10 @@ export function FaceInputCard({
                 ? "Requesting access"
                 : "Start camera"}
             </Button>
-          )
-        ) : (
-          <span className="text-sm text-muted-foreground">
-            One face works best.
-          </span>
-        )}
-        {(activeDelegate || inferenceTime !== null) && (
+          ))}
+        {(selectedDelegate || inferenceTime !== null) && (
           <span className="font-mono text-xs text-muted-foreground">
-            {activeDelegate ?? "CPU"}
+            {activeDelegate ?? selectedDelegate}
             {inferenceTime !== null && ` · ${inferenceTime.toFixed(1)} ms`}
           </span>
         )}

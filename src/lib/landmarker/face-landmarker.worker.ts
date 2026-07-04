@@ -3,37 +3,7 @@ import {
   type FaceLandmarkerResult,
   FilesetResolver,
 } from "@mediapipe/tasks-vision";
-
-type Delegate = "CPU" | "GPU";
-type RunningMode = "IMAGE" | "VIDEO";
-
-interface DetectionOptions {
-  numFaces: number;
-  minFaceDetectionConfidence: number;
-  minFacePresenceConfidence: number;
-  minTrackingConfidence: number;
-  outputFaceBlendshapes: boolean;
-  outputFacialTransformationMatrixes: boolean;
-}
-
-type WorkerRequest =
-  | {
-      id: number;
-      type: "INITIALIZE";
-      delegate: Delegate;
-      options: DetectionOptions;
-    }
-  | {
-      id: number;
-      type: "SET_OPTIONS";
-      options: Partial<DetectionOptions>;
-    }
-  | {
-      id: number;
-      type: "DETECT_IMAGE" | "DETECT_VIDEO";
-      frame: ImageBitmap;
-      timestampMs: number;
-    };
+import type { DetectionOptions, RunningMode, WorkerRequest } from "./types";
 
 interface WorkerScope {
   onmessage: ((event: MessageEvent<WorkerRequest>) => void) | null;
@@ -41,7 +11,7 @@ interface WorkerScope {
 }
 
 const MEDIAPIPE_WASM_BASE_URL =
-  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm";
+  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision/wasm";
 const FACE_LANDMARKER_MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
 

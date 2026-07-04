@@ -1,10 +1,8 @@
-import { NormalizedLandmark } from "@mediapipe/tasks-vision";
 import {
-  createLandmarkProcessor,
   makePayload,
-  scoreComponents,
-  validateLandmarks,
   type Scorer,
+  scoreComponents,
+  type Validation,
   type ValidationConfig,
 } from "./common";
 
@@ -18,7 +16,7 @@ const TOP_END_REMAP = [
   [9.7, 9.7],
   [10, 9.8],
 ] as const;
-const VALIDATION: ValidationConfig = {
+export const VALIDATION: ValidationConfig = {
   yaw: [0.085, 0.19],
   depthYaw: [0.12, 0.3],
   pitch: [0.1, 0.24],
@@ -27,10 +25,12 @@ const VALIDATION: ValidationConfig = {
   faceSize: [0.16, 0.78],
   motion: [0.026, 0.07],
   confidence: [0.82, 0.38],
+
+  minEdgeMargin: 0.005,
 };
 
-function multiplier(confidence: number): number {
-  // Omoggle smoothly fades confidence from 1.0 to 0.2.
+// Omoggle smoothly fades confidence from 1.0 to 0.2.
+function calculateQualityMultiplier({ confidence }: Validation): number {
   const [perfect, usable] = VALIDATION.confidence;
   return confidence >= perfect
     ? 1
@@ -38,8 +38,9 @@ function multiplier(confidence: number): number {
       ? 0.6 + ((confidence - usable) / (perfect - usable)) * 0.4
       : 0.2 + 0.4 * (usable > 0 ? confidence / usable : 0);
 }
+
+// Omoggle compresses only the very top end of its score range.
 function remap(score: number): number {
-  // Omoggle compresses only the very top end of its score range.
   if (score <= TOP_END_REMAP[0][0]) return score;
   for (let index = 1; index < TOP_END_REMAP.length; index++) {
     const [x0, y0] = TOP_END_REMAP[index - 1],
@@ -50,37 +51,13 @@ function remap(score: number): number {
 }
 
 export function createOmoggleScorer(): Scorer {
-  let previous: NormalizedLandmark[] | null = null;
-  const { process } = createLandmarkProcessor();
   return {
-    compute(landmarks, videoWidth, videoHeight) {
-      if (!landmarks || landmarks.length < 468) {
-        previous = null;
-        return null;
-      }
-      // Common code extracts all geometry in one pass.
-      const frame = process(
-        landmarks,
-        videoHeight > 0 ? videoWidth / videoHeight : 1,
-      );
-      if (!frame) return null;
-      const validation = validateLandmarks(
-        landmarks,
-        previous,
-        videoWidth,
-        videoHeight,
-        frame.bounds,
-        VALIDATION,
-        {
-          minEdgeMargin: 0.005,
-        },
-      );
-      previous = landmarks;
+    compute(frame, validation) {
       const { subScores, weighted } = scoreComponents(
-          frame.metrics,
-          MIDFACE_BAND,
-        ),
-        qualityMultiplier = multiplier(validation.confidence);
+        frame.metrics,
+        MIDFACE_BAND,
+      );
+      const qualityMultiplier = calculateQualityMultiplier(validation);
       const overall =
         Math.round(clamp(remap(weighted * qualityMultiplier), 3.1, 10) * 10) /
         10;
@@ -93,8 +70,6 @@ export function createOmoggleScorer(): Scorer {
         subScores,
       );
     },
-    reset() {
-      previous = null;
-    },
+    reset() {},
   };
 }

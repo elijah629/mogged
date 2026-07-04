@@ -1,17 +1,15 @@
-import { NormalizedLandmark } from "@mediapipe/tasks-vision";
 import {
-  createLandmarkProcessor,
-  makePayload,
-  scoreComponents,
-  validateLandmarks,
   type FaceMetrics,
+  makePayload,
   type Scorer,
+  scoreComponents,
+  type Validation,
   type ValidationConfig,
 } from "./common";
 import { clamp, round } from "./math";
 
 const MIDFACE_BAND = [0.24, 0.37, 0.2, 0.43] as const;
-const VALIDATION: ValidationConfig = {
+export const VALIDATION: ValidationConfig = {
   yaw: [0.06, 0.12],
   depthYaw: [0.09, 0.2],
   pitch: [0.075, 0.15],
@@ -98,41 +96,24 @@ class MetricWindow {
   }
 }
 
+// Unlike Omoggle, Mogwars chooses one of three multiplier bands.
+function calculateQualityMultiplier(validation: Validation): number {
+  switch (validation.status) {
+    case "perfect":
+      return 1;
+    case "warning":
+      return clamp(0.45 + 0.35 * validation.confidence, 0.55, 0.78);
+    case "lost":
+      return clamp(0.16 + 0.32 * validation.confidence, 0.16, 0.44);
+  }
+}
+
 export function createMogwarsScorer(): Scorer {
-  let previous: NormalizedLandmark[] | null = null;
-  const { process } = createLandmarkProcessor(),
-    win = new MetricWindow(30);
+  const win = new MetricWindow(30);
   return {
-    compute(landmarks, videoWidth, videoHeight, faceCount = landmarks ? 1 : 0) {
-      if (!landmarks || landmarks.length < 468) {
-        win.reset();
-        return null;
-      }
-      // Common code extracts all geometry in one pass.
-      const frame = process(
-        landmarks,
-        videoHeight > 0 ? videoWidth / videoHeight : 1,
-      );
-      if (!frame) return null;
-      const validation = validateLandmarks(
-        landmarks,
-        previous,
-        videoWidth,
-        videoHeight,
-        frame.bounds,
-        VALIDATION,
-        {
-          faceCount,
-        },
-      );
-      previous = landmarks;
-      const qualityMultiplier =
-        // Unlike Omoggle, Mogwars chooses one of three multiplier bands.
-        validation.status === "perfect"
-          ? 1
-          : validation.status === "warning"
-            ? clamp(0.45 + 0.35 * validation.confidence, 0.55, 0.78)
-            : clamp(0.16 + 0.32 * validation.confidence, 0.16, 0.44);
+    compute(frame, validation) {
+      const qualityMultiplier = calculateQualityMultiplier(validation);
+
       win.push(frame.metrics);
       const metrics = win.aggregate(frame.metrics),
         { subScores, weighted } = scoreComponents(metrics, MIDFACE_BAND),
@@ -167,7 +148,6 @@ export function createMogwarsScorer(): Scorer {
       );
     },
     reset() {
-      previous = null;
       win.reset();
     },
   };
