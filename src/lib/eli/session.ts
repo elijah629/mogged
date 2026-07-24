@@ -19,6 +19,7 @@ import type { ThreeDdfaReconstruction } from "./three-ddfa";
 const SAMPLE_SIZE = 128;
 const MODEL_INPUT_SIZE = 120;
 const HOLD_FRAMES = 3;
+const HOLD_FRAME_DECAY = 1;
 
 export type EliScanPhase =
   | "checking"
@@ -71,33 +72,33 @@ const POSES: readonly PoseTarget[] = [
   {
     key: "left-soft",
     guide: "Turn slightly to your left",
-    yaw: 15,
+    yaw: 12,
     pitch: 0,
-    yawTolerance: 8,
+    yawTolerance: 7,
     pitchTolerance: 9,
   },
   {
     key: "left",
     guide: "Turn farther to your left",
-    yaw: 29,
+    yaw: 24,
     pitch: 0,
-    yawTolerance: 9,
+    yawTolerance: 8,
     pitchTolerance: 10,
   },
   {
     key: "right-soft",
     guide: "Turn slightly to your right",
-    yaw: -15,
+    yaw: -12,
     pitch: 0,
-    yawTolerance: 8,
+    yawTolerance: 7,
     pitchTolerance: 9,
   },
   {
     key: "right",
     guide: "Turn farther to your right",
-    yaw: -29,
+    yaw: -24,
     pitch: 0,
-    yawTolerance: 9,
+    yawTolerance: 8,
     pitchTolerance: 10,
   },
   {
@@ -152,6 +153,8 @@ export class EliSession {
   private modelContext?: CanvasRenderingContext2D;
   private holdFrames = 0;
   private poseIndex = 0;
+  private neutralYaw = 0;
+  private neutralPitch = 0;
   private processing = false;
   private score: EliScorePayload | null = null;
 
@@ -188,6 +191,8 @@ export class EliSession {
     this.holdFrames = 0;
     this.poseCandidates.length = 0;
     this.poseIndex = 0;
+    this.neutralYaw = 0;
+    this.neutralPitch = 0;
     this.processing = false;
     this.score = null;
   }
@@ -225,24 +230,34 @@ export class EliSession {
       };
     }
 
-    if (!expressionIsNeutral(frame.result.faceBlendshapes[0]?.categories)) {
-      this.holdFrames = 0;
-      this.poseCandidates.length = 0;
+    const estimatedPose = estimatePose(landmarks);
+    const pose =
+      this.poseIndex === 0
+        ? estimatedPose
+        : {
+            yaw: estimatedPose.yaw - this.neutralYaw,
+            pitch: estimatedPose.pitch - this.neutralPitch,
+          };
+    const target = POSES[this.poseIndex];
+    if (!target || !matchesPose(pose, target)) {
+      this.decayHold();
+      return { state: this.state, score: null };
+    }
+
+    if (
+      !expressionIsNeutral(
+        frame.result.faceBlendshapes[0]?.categories,
+        target.yaw !== 0,
+      )
+    ) {
+      this.decayHold();
       return {
         state: {
           ...this.state,
-          guide: "Relax your expression and close your mouth",
+          guide: "Keep a natural expression with your mouth closed",
         },
         score: null,
       };
-    }
-
-    const pose = estimatePose(landmarks);
-    const target = POSES[this.poseIndex];
-    if (!target || !matchesPose(pose, target)) {
-      this.holdFrames = 0;
-      this.poseCandidates.length = 0;
-      return { state: this.state, score: null };
     }
 
     const skin = this.measureSkin(frame, landmarks);
@@ -283,6 +298,12 @@ export class EliSession {
         ? candidate
         : current,
     );
+    if (this.poseIndex === 0) {
+      this.neutralYaw = best.yaw;
+      this.neutralPitch = best.pitch;
+      best.yaw = 0;
+      best.pitch = 0;
+    }
     this.captures.push(best);
     this.poseCandidates.length = 0;
     this.poseIndex++;
@@ -296,6 +317,11 @@ export class EliSession {
       score: null,
       modelInputs: this.captures.map((capture) => capture.modelInput),
     };
+  }
+
+  private decayHold() {
+    this.holdFrames = Math.max(0, this.holdFrames - HOLD_FRAME_DECAY);
+    this.poseCandidates.splice(0, HOLD_FRAME_DECAY);
   }
 
   private createModelInput(frame: EliFrame, landmarks: NormalizedLandmark[]) {
@@ -423,17 +449,21 @@ function validateFraming(landmarks: NormalizedLandmark[]) {
 
 function expressionIsNeutral(
   categories: readonly { categoryName?: string; score?: number }[] | undefined,
+  isTurned: boolean,
 ) {
   if (!categories?.length) return true;
   const active = new Map(
     categories.map((category) => [category.categoryName, category.score ?? 0]),
   );
+  const jawOpenLimit = isTurned ? 0.3 : 0.2;
+  const smileLimit = isTurned ? 0.4 : 0.25;
+  const squintLimit = isTurned ? 0.65 : 0.35;
   return (
-    (active.get("jawOpen") ?? 0) < 0.2 &&
-    (active.get("mouthSmileLeft") ?? 0) < 0.25 &&
-    (active.get("mouthSmileRight") ?? 0) < 0.25 &&
-    (active.get("eyeSquintLeft") ?? 0) < 0.35 &&
-    (active.get("eyeSquintRight") ?? 0) < 0.35
+    (active.get("jawOpen") ?? 0) < jawOpenLimit &&
+    (active.get("mouthSmileLeft") ?? 0) < smileLimit &&
+    (active.get("mouthSmileRight") ?? 0) < smileLimit &&
+    (active.get("eyeSquintLeft") ?? 0) < squintLimit &&
+    (active.get("eyeSquintRight") ?? 0) < squintLimit
   );
 }
 
