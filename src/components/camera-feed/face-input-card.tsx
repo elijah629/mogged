@@ -96,7 +96,8 @@ export function FaceInputCard({
       </CardContent>
 
       <CardFooter className="justify-between gap-4 border-t">
-        {backend === "eli" && eliScan.phase === "complete" ? (
+        {backend === "eli" &&
+        (eliScan.phase === "complete" || eliScan.phase === "failed") ? (
           <div className="flex gap-2">
             <Button variant="outline" onClick={resetEliScan}>
               Rescan

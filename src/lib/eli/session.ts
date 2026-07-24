@@ -1,5 +1,6 @@
 import type {
   FaceLandmarkerResult,
+  Matrix,
   NormalizedLandmark,
 } from "@mediapipe/tasks-vision";
 
@@ -27,6 +28,7 @@ export type EliScanPhase =
   | "ready"
   | "scanning"
   | "processing"
+  | "failed"
   | "complete";
 
 export type EliScanState = {
@@ -111,7 +113,7 @@ const POSES: readonly PoseTarget[] = [
   },
   {
     key: "down",
-    guide: "Face forward and tilt slightly down",
+    guide: "Face forward and lower your chin slightly",
     yaw: 0,
     pitch: 11,
     yawTolerance: 8,
@@ -156,6 +158,7 @@ export class EliSession {
   private neutralYaw = 0;
   private neutralPitch = 0;
   private processing = false;
+  private failureReason?: string;
   private score: EliScorePayload | null = null;
 
   get state(): EliScanState {
@@ -163,6 +166,15 @@ export class EliSession {
       return {
         phase: "complete",
         guide: "Scan complete",
+        progress: 100,
+        capturedPoses: this.captures.length,
+        requiredPoses: POSES.length,
+      };
+    }
+    if (this.failureReason) {
+      return {
+        phase: "failed",
+        guide: "Scan processing failed. Rescan to try again",
         progress: 100,
         capturedPoses: this.captures.length,
         requiredPoses: POSES.length,
@@ -194,6 +206,7 @@ export class EliSession {
     this.neutralYaw = 0;
     this.neutralPitch = 0;
     this.processing = false;
+    this.failureReason = undefined;
     this.score = null;
   }
 
@@ -206,14 +219,22 @@ export class EliSession {
     return { state: this.state, score: this.score };
   }
 
+  failReconstruction(reason: string): EliFrameResult {
+    if (!this.processing) {
+      return { state: this.state, score: this.score };
+    }
+    this.processing = false;
+    this.failureReason = reason;
+    return { state: this.state, score: null };
+  }
+
   consume(frame: EliFrame): EliFrameResult {
-    if (this.score || this.processing) {
+    if (this.score || this.processing || this.failureReason) {
       return { state: this.state, score: this.score };
     }
     const landmarks = frame.result.faceLandmarks[0];
     if (!landmarks || landmarks.length < 468) {
-      this.holdFrames = 0;
-      this.poseCandidates.length = 0;
+      this.decayHold();
       return {
         state: { ...this.state, guide: "Center one unobstructed face" },
         score: null,
@@ -222,15 +243,17 @@ export class EliSession {
 
     const framingGuide = validateFraming(landmarks);
     if (framingGuide) {
-      this.holdFrames = 0;
-      this.poseCandidates.length = 0;
+      this.decayHold();
       return {
         state: { ...this.state, guide: framingGuide },
         score: null,
       };
     }
 
-    const estimatedPose = estimatePose(landmarks);
+    const estimatedPose = estimatePose(
+      landmarks,
+      frame.result.facialTransformationMatrixes[0],
+    );
     const pose =
       this.poseIndex === 0
         ? estimatedPose
@@ -247,7 +270,7 @@ export class EliSession {
     if (
       !expressionIsNeutral(
         frame.result.faceBlendshapes[0]?.categories,
-        target.yaw !== 0,
+        this.poseIndex !== 0,
       )
     ) {
       this.decayHold();
@@ -262,16 +285,14 @@ export class EliSession {
 
     const skin = this.measureSkin(frame, landmarks);
     if (skin.exposureQuality < 0.55) {
-      this.holdFrames = 0;
-      this.poseCandidates.length = 0;
+      this.decayHold();
       return {
         state: { ...this.state, guide: "Use even, brighter front lighting" },
         score: null,
       };
     }
     if (skin.sharpnessQuality < 0.22) {
-      this.holdFrames = 0;
-      this.poseCandidates.length = 0;
+      this.decayHold();
       return {
         state: { ...this.state, guide: "Hold still and improve camera focus" },
         score: null,
@@ -467,7 +488,26 @@ function expressionIsNeutral(
   );
 }
 
-function estimatePose(landmarks: NormalizedLandmark[]) {
+export function estimatePose(
+  landmarks: NormalizedLandmark[],
+  transformation?: Matrix,
+) {
+  if (
+    transformation?.rows === 4 &&
+    transformation.columns === 4 &&
+    transformation.data.length === 16 &&
+    transformation.data.every(Number.isFinite)
+  ) {
+    const matrix = transformation.data;
+    const radiansToDegrees = 180 / Math.PI;
+    return {
+      yaw:
+        Math.atan2(-matrix[2], Math.hypot(matrix[0], matrix[1])) *
+        radiansToDegrees,
+      pitch: Math.atan2(matrix[6], matrix[10]) * radiansToDegrees,
+    };
+  }
+
   const nose = landmarks[1];
   const forehead = landmarks[10];
   const chin = landmarks[152];

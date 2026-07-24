@@ -137,12 +137,16 @@ export function useFaceAnalysis() {
                 eliRequestIdRef.current !== reconstructionId
               )
                 return;
-              setError(
-                errorMessage(reason, "Browser 3D reconstruction failed."),
+              const message = errorMessage(
+                reason,
+                "Browser 3D reconstruction failed.",
               );
+              const failed = activeSession.failReconstruction(message);
+              setEliScan(failed.state);
+              setError(message);
             });
         }
-        setError(null);
+        if (result.state.phase !== "failed") setError(null);
         setInferenceTime(frame.elapsed);
         return;
       }
@@ -315,6 +319,7 @@ export function useFaceAnalysis() {
     clearCanvas();
     setScore(null);
     setInferenceTime(null);
+    setError(null);
     if (backend === "eli") setEliScan(INITIAL_ELI_STATE);
   }, [backend, clearCanvas, scoring, stopCamera]);
 
@@ -504,6 +509,8 @@ export function useFaceAnalysis() {
     eliRequestIdRef.current += 1;
     eliSessionRef.current?.reset();
     setScore(null);
+    setError(null);
+    setInferenceTime(null);
     setEliScan(INITIAL_ELI_STATE);
   }, []);
 
