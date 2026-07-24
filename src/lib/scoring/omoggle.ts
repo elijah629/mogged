@@ -47,7 +47,7 @@ function remap(score: number): number {
       [x1, y1] = TOP_END_REMAP[index];
     if (score <= x1) return y0 + ((score - x0) * (y1 - y0)) / (x1 - x0);
   }
-  return TOP_END_REMAP.at(-1)![1];
+  return TOP_END_REMAP.at(-1)?.[1] ?? score;
 }
 
 export function createOmoggleScorer(): Scorer {

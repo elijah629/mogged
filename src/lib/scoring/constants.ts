@@ -8,7 +8,7 @@
  *
  * https://github.com/google-ai-edge/mediapipe/blob/master/docs/solutions/face_mesh.md
  */
-export const enum L {
+export enum L {
   UPPER_LIP_CENTER = 0,
   NOSE_TIP = 1,
   FOREHEAD_CENTER = 10,

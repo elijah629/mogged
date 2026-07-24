@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Landmarker } from "@/lib/landmarker";
+import type { Delegate } from "@/lib/landmarker/types";
 import type { ModelState } from "./types";
-import { Delegate } from "@/lib/landmarker/types";
 
 type PendingLandmarker = {
   delegate: Delegate;
+  extended: boolean;
   landmarker: Landmarker;
   promise: Promise<Landmarker>;
 };
@@ -18,6 +19,7 @@ export function useLandmarker() {
   const pendingRef = useRef<PendingLandmarker | null>(null);
   const selectedDelegateRef = useRef<Delegate>("GPU");
   const activeDelegateRef = useRef<Delegate | null>(null);
+  const extendedRef = useRef(false);
   const generationRef = useRef(0);
 
   const disposeLandmarker = useCallback(() => {
@@ -27,6 +29,7 @@ export function useLandmarker() {
     landmarkerRef.current?.close();
     landmarkerRef.current = null;
     activeDelegateRef.current = null;
+    extendedRef.current = false;
     setActiveDelegate(null);
     setModelProgress(0);
     setModelState("idle");
@@ -43,16 +46,23 @@ export function useLandmarker() {
   );
 
   const ensureLandmarker = useCallback(
-    async (delegate: Delegate) => {
+    async (delegate: Delegate, extended = false) => {
       if (delegate !== selectedDelegateRef.current) {
         throw new Error(
           "Selected delegate changed before model initialization.",
         );
       }
-      if (landmarkerRef.current && activeDelegateRef.current === delegate) {
+      if (
+        landmarkerRef.current &&
+        activeDelegateRef.current === delegate &&
+        extendedRef.current === extended
+      ) {
         return landmarkerRef.current;
       }
-      if (pendingRef.current?.delegate === delegate) {
+      if (
+        pendingRef.current?.delegate === delegate &&
+        pendingRef.current.extended === extended
+      ) {
         return pendingRef.current.promise;
       }
 
@@ -63,8 +73,8 @@ export function useLandmarker() {
         delegate,
         numFaces: 1,
         minTrackingConfidence: 0.5,
-        outputFaceBlendshapes: false,
-        outputFacialTransformationMatrixes: false,
+        outputFaceBlendshapes: extended,
+        outputFacialTransformationMatrixes: extended,
         minFaceDetectionConfidence: 0.35,
         minFacePresenceConfidence: 0.35,
         onLoadProgress: ({ ratio }) => {
@@ -86,6 +96,7 @@ export function useLandmarker() {
           }
           landmarkerRef.current = landmarker;
           activeDelegateRef.current = delegate;
+          extendedRef.current = extended;
           setActiveDelegate(delegate);
           setModelProgress(100);
           setModelState("ready");
@@ -101,7 +112,7 @@ export function useLandmarker() {
             pendingRef.current = null;
         });
 
-      pendingRef.current = { delegate, landmarker, promise };
+      pendingRef.current = { delegate, extended, landmarker, promise };
       return promise;
     },
     [disposeLandmarker],

@@ -39,3 +39,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+/certificates/
+
+# local research/model source archives (not used at runtime)
+/FLAME2020.zip
+/deca_model.tar

@@ -55,7 +55,11 @@ export function InputControls({
           className="w-full"
           aria-label="Input mode"
         >
-          <ToggleGroupItem value="image" className="flex-1">
+          <ToggleGroupItem
+            value="image"
+            className="flex-1"
+            disabled={backend === "eli"}
+          >
             <ImageIcon data-icon="inline-start" />
             Image
           </ToggleGroupItem>
@@ -86,15 +90,17 @@ export function InputControls({
             <SelectGroup>
               <SelectItem value="omoggle">Omoggle</SelectItem>
               <SelectItem value="mogwars">Mogwars</SelectItem>
+              <SelectItem value="eli">Eli</SelectItem>
             </SelectGroup>
           </SelectContent>
         </Select>
       </Field>
 
-      <Field>
+      <Field data-disabled={backend === "eli"}>
         <FieldLabel htmlFor="delegate">Processor</FieldLabel>
         <Select
           value={selectedDelegate}
+          disabled={backend === "eli"}
           onValueChange={(value: Delegate) => handleDelegateChange(value)}
         >
           <SelectTrigger id="delegate" className="w-full">
@@ -109,20 +115,22 @@ export function InputControls({
         </Select>
       </Field>
 
-      <Field orientation="horizontal" className="sm:col-span-2 lg:col-span-4">
-        <div className="flex-1">
-          <FieldLabel htmlFor="skip-validation">Skip validation</FieldLabel>
-          <FieldDescription>
-            Score faces without pose, motion, framing, or quality checks.
-          </FieldDescription>
-        </div>
-        <Switch
-          id="skip-validation"
-          checked={skipValidation}
-          onCheckedChange={setSkipValidation}
-          aria-label="Skip validation"
-        />
-      </Field>
+      {backend !== "eli" && (
+        <Field orientation="horizontal" className="sm:col-span-2 lg:col-span-4">
+          <div className="flex-1">
+            <FieldLabel htmlFor="skip-validation">Skip validation</FieldLabel>
+            <FieldDescription>
+              Score faces without pose, motion, framing, or quality checks.
+            </FieldDescription>
+          </div>
+          <Switch
+            id="skip-validation"
+            checked={skipValidation}
+            onCheckedChange={setSkipValidation}
+            aria-label="Skip validation"
+          />
+        </Field>
+      )}
 
       {mode === "camera" ? (
         <Field data-disabled={!selectableCameras.length}>

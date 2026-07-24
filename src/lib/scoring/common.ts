@@ -17,6 +17,7 @@ import {
   distance,
   imbalance,
   type Point,
+  RAD_TO_DEG,
   ramp,
   rotate,
   round,
@@ -53,6 +54,35 @@ export type ScorePayload = {
   targets: typeof TARGETS;
   [key: string]: unknown;
 };
+
+export type EliMetricKey =
+  | "symmetry3d"
+  | "verticalBalance"
+  | "widthHarmony"
+  | "jawStructure"
+  | "profileBalance"
+  | "skinClarity"
+  | "skinEvenness"
+  | "skinTexture";
+
+export type EliScorePayload = {
+  method: "eli";
+  overall: number;
+  faceStatus: FaceStatus;
+  isFaceStraight: boolean;
+  scoringConfidence: number;
+  scoringWarnings: string[];
+  qualityMultiplier: 1;
+  interval90: readonly [number, number];
+  structureScore: number;
+  skinPresentationScore: number;
+  subScores: Record<EliMetricKey, number>;
+  metrics: Record<string, number>;
+  modelVersion: string;
+  capturedPoses: number;
+};
+
+export type AnalysisScore = ScorePayload | EliScorePayload;
 
 export type Scorer = {
   compute(frame: PreparedFrame, validation: Validation): ScorePayload;
@@ -201,7 +231,7 @@ export function createLandmarkProcessor(): {
     const faceWidth = distance(L.RIGHT_FACE_OUTERMOST, L.LEFT_FACE_OUTERMOST);
 
     const center: Point = {
-      x: (x[L.RIGHT_FACE_OUTERMOST] + x[L.LEFT_FACE_OUTERMOST]) / 2,
+      x: (x[L.RIGHT_EYE_INNER_CORNER] + x[L.LEFT_EYE_INNER_CORNER]) / 2,
       y: (y[L.FOREHEAD_CENTER] + y[L.CHIN_BOTTOM]) / 2,
     };
 
@@ -384,7 +414,7 @@ export function validateLandmarks(
       angle(
         landmarks[L.RIGHT_EYE_OUTER_CORNER],
         landmarks[L.LEFT_EYE_OUTER_CORNER],
-      ),
+      ) * RAD_TO_DEG,
     ),
     config.roll,
     0.14,

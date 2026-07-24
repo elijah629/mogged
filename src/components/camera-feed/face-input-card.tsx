@@ -30,12 +30,14 @@ export function FaceInputCard({
     backend,
     cameraAvailable,
     cameraState,
+    eliScan,
     error,
     handleStopCamera,
     inferenceTime,
     mode,
     modelProgress,
     modelState,
+    resetEliScan,
     selectedDelegate,
     startCamera,
   } = analysis;
@@ -45,7 +47,9 @@ export function FaceInputCard({
       <CardHeader>
         <CardTitle>Face input</CardTitle>
         <CardDescription>
-          Use a live camera or select one image to analyze.
+          {backend === "eli"
+            ? "Complete a guided seven-pose scan. MediaPipe and 3DDFA run only in this browser."
+            : "Use a live camera or select one image to analyze."}
         </CardDescription>
         <CardAction>
           <Badge variant="outline">{backendName(backend)}</Badge>
@@ -67,6 +71,19 @@ export function FaceInputCard({
           </Field>
         )}
 
+        {backend === "eli" && eliScan.phase !== "unavailable" && (
+          <Field>
+            <div className="flex items-center justify-between gap-4 text-sm">
+              <FieldLabel>Eli guided scan</FieldLabel>
+              <span className="font-mono text-muted-foreground">
+                {eliScan.progress}%
+              </span>
+            </div>
+            <Progress value={eliScan.progress} aria-label="Eli scan progress" />
+            <p className="text-xs text-muted-foreground">{eliScan.guide}</p>
+          </Field>
+        )}
+
         <FacePreview analysis={analysis} />
 
         {error && (
@@ -79,7 +96,18 @@ export function FaceInputCard({
       </CardContent>
 
       <CardFooter className="justify-between gap-4 border-t">
-        {mode === "camera" &&
+        {backend === "eli" && eliScan.phase === "complete" ? (
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={resetEliScan}>
+              Rescan
+            </Button>
+            <Button variant="outline" onClick={handleStopCamera}>
+              <SquareIcon data-icon="inline-start" />
+              Stop camera
+            </Button>
+          </div>
+        ) : (
+          mode === "camera" &&
           (cameraState === "live" ? (
             <Button variant="outline" onClick={handleStopCamera}>
               <SquareIcon data-icon="inline-start" />
@@ -89,7 +117,11 @@ export function FaceInputCard({
             <Button
               onClick={() => void startCamera()}
               disabled={
-                cameraAvailable === false || cameraState === "requesting"
+                cameraAvailable === false ||
+                cameraState === "requesting" ||
+                (backend === "eli" &&
+                  (eliScan.phase === "checking" ||
+                    eliScan.phase === "unavailable"))
               }
             >
               <PlayIcon data-icon="inline-start" />
@@ -97,7 +129,8 @@ export function FaceInputCard({
                 ? "Requesting access"
                 : "Start camera"}
             </Button>
-          ))}
+          ))
+        )}
         {(selectedDelegate || inferenceTime !== null) && (
           <span className="font-mono text-xs text-muted-foreground">
             {activeDelegate ?? selectedDelegate}

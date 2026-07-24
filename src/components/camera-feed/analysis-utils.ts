@@ -1,14 +1,13 @@
+import type { FaceLandmarkerResult } from "@mediapipe/tasks-vision";
 import { drawFaceLandmarks } from "@/lib/landmarker";
-import type { ScorePayload } from "@/lib/scoring/common";
-
 import type {
+  AnalysisScore,
   Backend,
   CameraState,
   InputMode,
   ModelState,
   ScoreBadgeVariant,
 } from "./types";
-import { FaceLandmarkerResult } from "@mediapipe/tasks-vision";
 
 export function drawResult(
   canvas: HTMLCanvasElement,
@@ -68,11 +67,18 @@ export function resizeCanvasToDisplaySize(canvas: HTMLCanvasElement) {
 }
 
 export function backendName(backend: Backend) {
-  return backend === "omoggle" ? "Omoggle" : "Mogwars";
+  switch (backend) {
+    case "omoggle":
+      return "Omoggle";
+    case "mogwars":
+      return "Mogwars";
+    case "eli":
+      return "Eli";
+  }
 }
 
 export function scoreStatus(
-  score: ScorePayload | null,
+  score: AnalysisScore | null,
   error: string | null,
   modelState: ModelState,
   cameraState: CameraState,

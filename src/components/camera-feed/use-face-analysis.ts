@@ -9,7 +9,7 @@ import {
 } from "react";
 
 import type { Delegate } from "@/lib/landmarker/types";
-import { createScoringPipeline, type ScorePayload } from "@/lib/scoring/common";
+import { createScoringPipeline } from "@/lib/scoring/common";
 import {
   createMogwarsScorer,
   VALIDATION as MOGWARS_VALIDATION,
@@ -24,12 +24,24 @@ import {
   errorMessage,
   resizeCanvasToDisplaySize,
 } from "./analysis-utils";
-import type { Backend, InputMode } from "./types";
+import type { AnalysisScore, Backend, InputMode } from "./types";
 import { useCameraDevices } from "./use-camera-devices";
 import { useLandmarker } from "./use-landmarker";
 
 const CAMERA_FRAME_INTERVAL_MS = 1000 / 30;
 const MAX_IMAGE_DIMENSION = 2048;
+
+type EliModule = typeof import("@/lib/eli");
+type EliSession = InstanceType<EliModule["EliSession"]>;
+type EliScanState = import("@/lib/eli").EliScanState;
+
+const INITIAL_ELI_STATE: EliScanState = {
+  phase: "ready",
+  guide: "Start camera to begin the guided scan",
+  progress: 0,
+  capturedPoses: 0,
+  requiredPoses: 7,
+};
 
 type AnalyzedFrame = {
   result: FaceLandmarkerResult;
@@ -45,26 +57,29 @@ export function useFaceAnalysis() {
   const [skipValidation, setSkipValidation] = useState(false);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [imageFile, setImageFile] = useState<File | null>(null);
-  const [score, setScore] = useState<ScorePayload | null>(null);
+  const [score, setScore] = useState<AnalysisScore | null>(null);
   const [inferenceTime, setInferenceTime] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [eliScan, setEliScan] = useState<EliScanState>(INITIAL_ELI_STATE);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const imageUrlRef = useRef<string | null>(null);
   const latestResultRef = useRef<AnalyzedFrame | null>(null);
   const imageAnalysisIdRef = useRef(0);
+  const eliSessionRef = useRef<EliSession | null>(null);
+  const eliRequestIdRef = useRef(0);
 
   const scorer = useMemo(
     () =>
-      backend === "omoggle" ? createOmoggleScorer() : createMogwarsScorer(),
+      backend === "mogwars" ? createMogwarsScorer() : createOmoggleScorer(),
     [backend],
   );
   const scoring = useMemo(
     () =>
       createScoringPipeline(
         scorer,
-        backend === "omoggle" ? OMOGGLE_VALIDATION : MOGWARS_VALIDATION,
+        backend === "mogwars" ? MOGWARS_VALIDATION : OMOGGLE_VALIDATION,
       ),
     [backend, scorer],
   );
@@ -74,7 +89,7 @@ export function useFaceAnalysis() {
   }, []);
 
   const applyResult = useCallback(
-    (frame: AnalyzedFrame) => {
+    (frame: AnalyzedFrame, source?: CanvasImageSource) => {
       latestResultRef.current = frame;
       if (canvasRef.current) {
         drawResult(
@@ -86,34 +101,93 @@ export function useFaceAnalysis() {
         );
       }
 
+      const faceLandmarks = frame.result.faceLandmarks[0];
+      if (backend === "eli") {
+        const session = eliSessionRef.current;
+        if (!session || !source) return;
+        const result = session.consume({
+          result: frame.result,
+          source,
+          width: frame.width,
+          height: frame.height,
+        });
+        setEliScan(result.state);
+        if (result.score) setScore(result.score);
+        if (result.modelInputs) {
+          const activeSession = session;
+          const reconstructionId = ++eliRequestIdRef.current;
+          const startedAt = performance.now();
+          void import("@/lib/eli")
+            .then((eli) => eli.reconstructThreeDdfa(result.modelInputs ?? []))
+            .then((reconstruction) => {
+              if (
+                eliSessionRef.current !== activeSession ||
+                eliRequestIdRef.current !== reconstructionId
+              )
+                return;
+              const completed =
+                activeSession.applyReconstruction(reconstruction);
+              setEliScan(completed.state);
+              setScore(completed.score);
+              setInferenceTime(performance.now() - startedAt);
+            })
+            .catch((reason) => {
+              if (
+                eliSessionRef.current !== activeSession ||
+                eliRequestIdRef.current !== reconstructionId
+              )
+                return;
+              setError(
+                errorMessage(reason, "Browser 3D reconstruction failed."),
+              );
+            });
+        }
+        setError(null);
+        setInferenceTime(frame.elapsed);
+        return;
+      }
+
+      if (!faceLandmarks) {
+        setScore(null);
+        setError(
+          "No face detected. Use a clear, well-lit image with the face fully visible.",
+        );
+        setInferenceTime(frame.elapsed);
+        return;
+      }
+
       setScore(
-        scoring.compute(
-          frame.result.faceLandmarks[0],
-          frame.width,
-          frame.height,
-          {
-            skipValidation,
-          },
-        ),
+        scoring.compute(faceLandmarks, frame.width, frame.height, {
+          skipValidation,
+        }),
       );
       setError(null);
       setInferenceTime(frame.elapsed);
     },
-    [scoring, skipValidation],
+    [backend, scoring, skipValidation],
   );
 
   const beforeCameraStart = useCallback(() => {
     imageAnalysisIdRef.current += 1;
+    eliRequestIdRef.current += 1;
     latestResultRef.current = null;
     clearCanvas();
     setError(null);
     setScore(null);
     setInferenceTime(null);
-  }, [clearCanvas]);
+    if (backend === "eli") {
+      eliSessionRef.current?.reset();
+      setEliScan((current) => ({
+        ...INITIAL_ELI_STATE,
+        phase: current.phase === "unavailable" ? "unavailable" : "ready",
+        capabilityReason: current.capabilityReason,
+      }));
+    }
+  }, [backend, clearCanvas]);
 
   const handleCameraUnavailable = useCallback(() => {
-    setMode("image");
-  }, []);
+    if (backend !== "eli") setMode("image");
+  }, [backend]);
 
   const {
     cameraAvailable,
@@ -137,6 +211,60 @@ export function useFaceAnalysis() {
     selectDelegate,
     selectedDelegate,
   } = useLandmarker();
+
+  useEffect(() => {
+    if (backend !== "eli") {
+      eliSessionRef.current = null;
+      return;
+    }
+    let cancelled = false;
+    setEliScan({
+      ...INITIAL_ELI_STATE,
+      phase: "checking",
+      guide: "Checking device capability",
+    });
+    void import("@/lib/eli")
+      .then(async (eli) => {
+        const capability = await eli.checkEliCapability();
+        if (cancelled) return;
+        if (!capability.supported) {
+          setEliScan({
+            ...INITIAL_ELI_STATE,
+            phase: "unavailable",
+            guide: "Eli unavailable",
+            capabilityReason: capability.reason,
+          });
+          setError(capability.reason);
+          return;
+        }
+        setEliScan({
+          ...INITIAL_ELI_STATE,
+          phase: "checking",
+          guide: "Loading browser 3D model",
+        });
+        await eli.prepareThreeDdfa();
+        if (cancelled) return;
+        eliSessionRef.current = new eli.EliSession();
+        setEliScan(INITIAL_ELI_STATE);
+        setError(null);
+      })
+      .catch((reason) => {
+        if (cancelled) return;
+        const message = errorMessage(reason, "Unable to load Eli.");
+        setEliScan({
+          ...INITIAL_ELI_STATE,
+          phase: "unavailable",
+          guide: "Eli unavailable",
+          capabilityReason: message,
+        });
+        setError(message);
+      });
+    return () => {
+      cancelled = true;
+      eliRequestIdRef.current += 1;
+      eliSessionRef.current = null;
+    };
+  }, [backend]);
 
   const analyzeImage = useCallback(
     async (file: File, analysisId: number) => {
@@ -179,17 +307,21 @@ export function useFaceAnalysis() {
   );
 
   const handleStopCamera = useCallback(() => {
+    eliRequestIdRef.current += 1;
     stopCamera();
     scoring.reset();
+    eliSessionRef.current?.reset();
     latestResultRef.current = null;
     clearCanvas();
     setScore(null);
     setInferenceTime(null);
-  }, [clearCanvas, scoring, stopCamera]);
+    if (backend === "eli") setEliScan(INITIAL_ELI_STATE);
+  }, [backend, clearCanvas, scoring, stopCamera]);
 
   const handleModeChange = useCallback(
     (value: string) => {
       if (value !== "camera" && value !== "image") return;
+      if (backend === "eli" && value === "image") return;
       if (value === "camera" && cameraAvailable === false) return;
       imageAnalysisIdRef.current += 1;
       stopCamera();
@@ -201,7 +333,7 @@ export function useFaceAnalysis() {
       setError(null);
       setMode(value);
     },
-    [cameraAvailable, clearCanvas, scoring, stopCamera],
+    [backend, cameraAvailable, clearCanvas, scoring, stopCamera],
   );
 
   const handleImage = useCallback(
@@ -235,7 +367,7 @@ export function useFaceAnalysis() {
   );
 
   useEffect(() => {
-    if (mode !== "image" || !imageFile) return;
+    if (backend === "eli" || mode !== "image" || !imageFile) return;
     const analysisId = ++imageAnalysisIdRef.current;
     void analyzeImage(imageFile, analysisId);
     return () => {
@@ -243,13 +375,14 @@ export function useFaceAnalysis() {
         imageAnalysisIdRef.current += 1;
       }
     };
-  }, [analyzeImage, imageFile, mode]);
+  }, [analyzeImage, backend, imageFile, mode]);
 
   useEffect(() => {
+    if (backend === "eli") return;
     scoring.reset();
     const frame = latestResultRef.current;
     if (frame) applyResult(frame);
-  }, [applyResult, scoring]);
+  }, [applyResult, backend, scoring]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -273,11 +406,13 @@ export function useFaceAnalysis() {
     if (cameraState !== "live" || mode !== "camera") return;
     let cancelled = false;
     let frameId = 0;
-    let lastDetectionTime = -CAMERA_FRAME_INTERVAL_MS;
+    const interval = backend === "eli" ? 1000 / 12 : CAMERA_FRAME_INTERVAL_MS;
+    let lastDetectionTime = -interval;
+    let eliFrameCanvas: HTMLCanvasElement | undefined;
 
     const detectFrame = async (frameTime: number) => {
       if (cancelled) return;
-      if (frameTime - lastDetectionTime < CAMERA_FRAME_INTERVAL_MS) {
+      if (frameTime - lastDetectionTime < interval) {
         frameId = requestAnimationFrame(detectFrame);
         return;
       }
@@ -285,20 +420,40 @@ export function useFaceAnalysis() {
       const video = videoRef.current;
       if (video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
         try {
-          const landmarker = await ensureLandmarker(selectedDelegate);
-          const bitmap = await createImageBitmap(video);
+          const landmarker = await ensureLandmarker(
+            selectedDelegate,
+            backend === "eli",
+          );
+          let source: CanvasImageSource = video;
+          if (backend === "eli") {
+            eliFrameCanvas ??= document.createElement("canvas");
+            eliFrameCanvas.width = video.videoWidth;
+            eliFrameCanvas.height = video.videoHeight;
+            const context = eliFrameCanvas.getContext("2d", {
+              alpha: false,
+            });
+            if (!context) {
+              throw new Error("Unable to capture synchronized camera frame.");
+            }
+            context.drawImage(video, 0, 0);
+            source = eliFrameCanvas;
+          }
+          const bitmap = await createImageBitmap(source);
           const { result, inferenceTimeMs } = await landmarker.detectVideo(
             bitmap,
             performance.now(),
           );
           if (!cancelled) {
-            applyResult({
-              result,
-              width: video.videoWidth,
-              height: video.videoHeight,
-              elapsed: inferenceTimeMs,
-              fit: "cover",
-            });
+            applyResult(
+              {
+                result,
+                width: video.videoWidth,
+                height: video.videoHeight,
+                elapsed: inferenceTimeMs,
+                fit: "cover",
+              },
+              source,
+            );
           }
         } catch (reason) {
           if (!cancelled) {
@@ -315,7 +470,42 @@ export function useFaceAnalysis() {
       cancelled = true;
       cancelAnimationFrame(frameId);
     };
-  }, [applyResult, cameraState, ensureLandmarker, mode, selectedDelegate]);
+  }, [
+    applyResult,
+    backend,
+    cameraState,
+    ensureLandmarker,
+    mode,
+    selectedDelegate,
+  ]);
+
+  const handleBackendChange = useCallback(
+    (value: Backend) => {
+      if (value === backend) return;
+      imageAnalysisIdRef.current += 1;
+      eliRequestIdRef.current += 1;
+      stopCamera();
+      scoring.reset();
+      latestResultRef.current = null;
+      clearCanvas();
+      setScore(null);
+      setInferenceTime(null);
+      setError(null);
+      setBackend(value);
+      if (value === "eli") {
+        selectDelegate("GPU");
+        setMode("camera");
+      }
+    },
+    [backend, clearCanvas, scoring, selectDelegate, stopCamera],
+  );
+
+  const resetEliScan = useCallback(() => {
+    eliRequestIdRef.current += 1;
+    eliSessionRef.current?.reset();
+    setScore(null);
+    setEliScan(INITIAL_ELI_STATE);
+  }, []);
 
   useEffect(
     () => () => {
@@ -332,6 +522,7 @@ export function useFaceAnalysis() {
     cameraState,
     canvasRef,
     error,
+    eliScan,
     skipValidation,
     handleCameraChange,
     handleDelegateChange,
@@ -346,9 +537,10 @@ export function useFaceAnalysis() {
     score,
     selectableCameras,
     selectedDelegate,
-    setBackend,
+    setBackend: handleBackendChange,
     setSkipValidation,
     startCamera,
+    resetEliScan,
     videoRef,
   };
 }
