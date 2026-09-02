@@ -25,4 +25,6 @@ the scoring based on AI's research, and made an initial mock UI with Google
 Stitch which Codex used shadcn to replicate a bit. 
 
 AI was also used to help research the "Eli" backend I designed. I implemented it
-however.
+however. AI also wrote the prep scripts and stuff to upll the model files.
+
+Codex was primarily used.
